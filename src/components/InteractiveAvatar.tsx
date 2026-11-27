@@ -50,6 +50,8 @@ export default function InteractiveAvatar() {
     const [currentText, setCurrentText] = useState("Welcome to A.R. Grand! Explore our luxury halls.");
     const [isBubbleOpen, setIsBubbleOpen] = useState(false);
     const [isFormActive, setIsFormActive] = useState(false);
+    const [hasTriggeredHomePoster, setHasTriggeredHomePoster] = useState(false);
+    const hasTriggeredHomePosterRef = useRef(false);
 
     const location = useLocation();
     const videoRef = useRef<HTMLVideoElement>(null);
@@ -455,6 +457,8 @@ export default function InteractiveAvatar() {
         if (e) e.stopPropagation();
         setTourPromptActive(false);
         hasUserInteractedRef.current = true;
+        hasTriggeredHomePosterRef.current = true;
+        setHasTriggeredHomePoster(true);
         const routeKey = "route:" + location.pathname;
         playedKeys.add(routeKey);
 
@@ -482,18 +486,100 @@ export default function InteractiveAvatar() {
     const handleDeclineTour = (e?: React.MouseEvent) => {
         if (e) e.stopPropagation();
         setTourPromptActive(false);
+        hasTriggeredHomePosterRef.current = true;
+        setHasTriggeredHomePoster(true);
         const routeKey = "route:" + location.pathname;
         playedKeys.add(routeKey);
         handleDismiss();
     };
+
+    // Home screen touch trigger: Character poster appears ONLY when touch/interaction is triggered on the home screen
+    useEffect(() => {
+        if (location.pathname !== "/") return;
+        if (playedKeys.has("route:/")) return;
+        if (hasTriggeredHomePosterRef.current) return;
+
+        let entranceTimer: ReturnType<typeof setTimeout> | null = null;
+
+        const triggerHomePoster = () => {
+            if (hasTriggeredHomePosterRef.current) return;
+            if (playedKeys.has("route:/")) return;
+
+            hasTriggeredHomePosterRef.current = true;
+            setHasTriggeredHomePoster(true);
+
+            // Smooth entrance: First slide the character poster up into idle view with smooth transition
+            setStage("idle");
+            setCurrentText("Want my help?");
+            setTourPromptActive(true);
+            setIsBubbleOpen(false);
+
+            // Choreographed pop-in of speech bubble after the poster finishes sliding up smoothly
+            entranceTimer = setTimeout(() => {
+                setIsBubbleOpen(true);
+            }, 320);
+
+            cleanupListeners();
+        };
+
+        const onTouchOrInteract = (e: Event) => {
+            // Avoid triggering while preloader is still actively displaying
+            const isSiteReady = document.body.classList.contains("site-ready") || !!sessionStorage.getItem("ar_grand_site_loaded");
+            if (!isSiteReady) return;
+
+            // If user touched an input or form control, ignore
+            const target = e.target as HTMLElement | null;
+            if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) {
+                return;
+            }
+
+            triggerHomePoster();
+        };
+
+        const cleanupListeners = () => {
+            window.removeEventListener("touchstart", onTouchOrInteract);
+            window.removeEventListener("pointerdown", onTouchOrInteract);
+            window.removeEventListener("click", onTouchOrInteract);
+            window.removeEventListener("scroll", onTouchOrInteract);
+            window.removeEventListener("wheel", onTouchOrInteract);
+        };
+
+        const setupListeners = () => {
+            window.addEventListener("touchstart", onTouchOrInteract, { passive: true });
+            window.addEventListener("pointerdown", onTouchOrInteract, { passive: true });
+            window.addEventListener("click", onTouchOrInteract, { passive: true });
+            window.addEventListener("scroll", onTouchOrInteract, { passive: true });
+            window.addEventListener("wheel", onTouchOrInteract, { passive: true });
+        };
+
+        const isSiteReady = document.body.classList.contains("site-ready") || !!sessionStorage.getItem("ar_grand_site_loaded");
+        if (isSiteReady) {
+            setupListeners();
+        } else {
+            const onPreloaderFinished = () => {
+                setupListeners();
+            };
+            window.addEventListener("preloaderFinished", onPreloaderFinished, { once: true });
+            return () => {
+                window.removeEventListener("preloaderFinished", onPreloaderFinished);
+                cleanupListeners();
+                if (entranceTimer) clearTimeout(entranceTimer);
+            };
+        }
+
+        return () => {
+            cleanupListeners();
+            if (entranceTimer) clearTimeout(entranceTimer);
+        };
+    }, [location.pathname]);
 
     // User touch interaction listener for subpages or general audio unlock
     useEffect(() => {
         const onFirstInteraction = () => {
             if (isExcludedRoute(location.pathname)) return;
 
-            // If on home page and not yet played, let the initial concierge greeting stay active
-            if (location.pathname === "/" && !playedKeys.has("route:/")) {
+            // If on home page, touch triggers the poster instead of direct speech
+            if (location.pathname === "/") {
                 return;
             }
 
@@ -587,17 +673,11 @@ export default function InteractiveAvatar() {
             dwellSatisfiedRef.current = true;
 
             if (location.pathname === "/") {
-                if (!alreadyPlayed) {
-                    // On Home screen, position idle poster on the LEFT asking: "Want my help?"
-                    setStage("idle");
-                    setCurrentText("Want my help?");
-                    setIsBubbleOpen(true);
-                    setTourPromptActive(true);
-                } else {
-                    setStage("hidden");
-                    setIsBubbleOpen(false);
-                    setTourPromptActive(false);
-                }
+                // On Home screen: Do not show poster automatically on page load.
+                // It remains hidden until user touch/interaction is triggered.
+                setStage("hidden");
+                setIsBubbleOpen(false);
+                setTourPromptActive(false);
                 return;
             }
 
@@ -663,6 +743,8 @@ export default function InteractiveAvatar() {
             e.stopPropagation();
         }
         hasUserInteractedRef.current = true;
+        hasTriggeredHomePosterRef.current = true;
+        setHasTriggeredHomePoster(true);
         setTourPromptActive(false);
         if (audioRef.current) {
             audioRef.current.muted = false;
@@ -701,8 +783,8 @@ export default function InteractiveAvatar() {
 
     if (isExcluded) return null;
 
-    // Hardware-accelerated 60fps GPU transforms for low-spec mobile smooth sliding
-    const translateY = isVisible ? "0px" : "48px";
+    // Hardware-accelerated 60fps GPU transforms for low-spec mobile smooth luxury sliding
+    const translateY = isVisible ? "0px" : "calc(100% + 4rem)";
     const translateX = isCenter
         ? "-50%"
         : isAvatarOnRight
@@ -711,8 +793,8 @@ export default function InteractiveAvatar() {
 
     return (
         <>
-            {/* Quick Re-open Virtual Concierge Pill when dismissed or tour finished */}
-            {stage === "hidden" && !isFormActive && (
+            {/* Quick Re-open Virtual Concierge Pill when dismissed or tour finished (only after initial touch trigger on home) */}
+            {stage === "hidden" && !isFormActive && (hasTriggeredHomePoster || location.pathname !== "/") && (
                 <button
                     onClick={handleAvatarClick}
                     className={`fixed bottom-3 z-30 flex items-center gap-2 px-3.5 py-2 rounded-full bg-card/95 backdrop-blur-md border border-[hsl(var(--gold)/0.5)] shadow-[var(--shadow-elegant)] text-foreground text-xs font-semibold hover:border-[hsl(var(--gold))] hover:scale-105 active:scale-95 transition-all cursor-pointer group ${
@@ -737,9 +819,10 @@ export default function InteractiveAvatar() {
                     isVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
                 }`}
                 style={{
-                    transform: `translate3d(${translateX}, ${translateY}, 0)`,
-                    transition: "transform 650ms cubic-bezier(0.22, 1, 0.36, 1), opacity 400ms ease",
-                    willChange: "transform"
+                    transform: `translate3d(${translateX}, ${translateY}, 0) scale(${isVisible ? 1 : 0.94})`,
+                    transformOrigin: isAvatarOnRight ? "bottom right" : "bottom left",
+                    transition: "transform 750ms cubic-bezier(0.16, 1, 0.3, 1), opacity 500ms cubic-bezier(0.16, 1, 0.3, 1)",
+                    willChange: "transform, opacity"
                 }}
             >
                 {/* Speech Bubble */}
@@ -748,8 +831,12 @@ export default function InteractiveAvatar() {
                         className={`relative mb-2 pointer-events-auto transition-all duration-400 ease-out ${
                             isBubbleOpen
                                 ? "opacity-100 scale-100 translate-y-0"
-                                : "opacity-0 scale-95 translate-y-2 pointer-events-none"
+                                : "opacity-0 scale-90 translate-y-3 pointer-events-none"
                         }`}
+                        style={{
+                            transformOrigin: "bottom center",
+                            transition: "transform 450ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 350ms ease"
+                        }}
                     >
                         <div
                             onClick={tourPromptActive ? undefined : handleAvatarClick}
@@ -821,6 +908,9 @@ export default function InteractiveAvatar() {
                         className={`absolute inset-0 w-full h-full object-contain pointer-events-none transition-opacity duration-300 ${
                             stage === "speaking" ? "opacity-0" : "opacity-100"
                         }`}
+                        style={{
+                            filter: "drop-shadow(0 10px 22px rgba(0, 0, 0, 0.35)) drop-shadow(0 2px 8px rgba(163, 124, 42, 0.25))"
+                        }}
                     />
 
                     {/* 100% Pure Transparent WebGL Canvas (Active during speaking video playback) */}
