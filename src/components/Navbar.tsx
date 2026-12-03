@@ -36,10 +36,10 @@ const Navbar = () => {
 
   return (
     <nav
-      className={`fixed top-0 left-0 right-0 z-50 transition-all duration-700 ease-out ${isRevealed ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-8 pointer-events-none"
+      className={`fixed top-0 left-0 right-0 z-50 transition-[transform,opacity,background-color,border-color] duration-300 ease-out ${isRevealed ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-8 pointer-events-none"
         } ${transparent
           ? "bg-transparent border-b border-transparent"
-          : "bg-background/90 backdrop-blur-md border-b border-border shadow-sm"
+          : "bg-background/95 md:bg-background/90 md:backdrop-blur-md border-b border-border shadow-sm"
         }`}
     >
       <div className="max-w-7xl mx-auto px-4 md:px-8">

@@ -30,9 +30,10 @@ const WhatsAppButton = () => {
       target="_blank"
       rel="noopener noreferrer"
       aria-label="Message us on WhatsApp"
-      className={`fixed bottom-6 z-40 w-14 h-14 rounded-full bg-[#25D366] text-white shadow-lg flex items-center justify-center hover:scale-110 transition-all duration-500 animate-fade-in ${
-        isRight ? "right-6" : "left-6"
-      }`}
+      style={{
+        transform: isRight ? "translate3d(calc(100vw - 100% - 3rem), 0, 0)" : "translate3d(0, 0, 0)",
+      }}
+      className="fixed bottom-6 left-6 z-40 w-14 h-14 rounded-full bg-[#25D366] text-white shadow-lg flex items-center justify-center hover:brightness-105 active:scale-95 transition-transform duration-300 ease-out animate-fade-in"
     >
       <MessageCircle size={28} fill="white" />
     </a>

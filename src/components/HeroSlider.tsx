@@ -66,7 +66,7 @@ const HeroSlider = () => {
                 <div className="max-w-3xl">
                   {/* Order 1: Eyebrow badge */}
                   <p
-                    className={`eyebrow text-accent/90 mb-4 transition-all duration-700 ease-out ${isRevealed ? "opacity-100 translate-y-0 delay-[250ms]" : "opacity-0 translate-y-6"
+                    className={`eyebrow text-accent/90 mb-4 transition-[transform,opacity] duration-500 ease-out ${isRevealed ? "opacity-100 translate-y-0 delay-[150ms]" : "opacity-0 translate-y-6"
                       }`}
                   >
                     {slide.eyebrow}
@@ -74,7 +74,7 @@ const HeroSlider = () => {
 
                   {/* Order 2: Gold divider */}
                   <div
-                    className={`flex justify-center transition-all duration-700 ease-out ${isRevealed ? "opacity-100 scale-100 delay-[350ms]" : "opacity-0 scale-75"
+                    className={`flex justify-center transition-[transform,opacity] duration-500 ease-out ${isRevealed ? "opacity-100 scale-100 delay-[220ms]" : "opacity-0 scale-75"
                       }`}
                   >
                     <span className="gold-divider mb-6" />
@@ -82,7 +82,7 @@ const HeroSlider = () => {
 
                   {/* Order 3: Main luxury headline */}
                   <h1
-                    className={`heading-xl text-cream mb-6 drop-shadow-2xl transition-all duration-800 ease-out ${isRevealed ? "opacity-100 translate-y-0 delay-[500ms]" : "opacity-0 translate-y-8"
+                    className={`heading-xl text-cream mb-6 drop-shadow-2xl transition-[transform,opacity] duration-600 ease-out ${isRevealed ? "opacity-100 translate-y-0 delay-[320ms]" : "opacity-0 translate-y-8"
                       }`}
                   >
                     {slide.title}
@@ -90,7 +90,7 @@ const HeroSlider = () => {
 
                   {/* Order 4: Subtitle */}
                   <p
-                    className={`text-body text-cream/85 text-lg md:text-xl mb-10 max-w-xl mx-auto transition-all duration-700 ease-out ${isRevealed ? "opacity-100 translate-y-0 delay-[750ms]" : "opacity-0 translate-y-6"
+                    className={`text-body text-cream/85 text-lg md:text-xl mb-10 max-w-xl mx-auto transition-[transform,opacity] duration-500 ease-out ${isRevealed ? "opacity-100 translate-y-0 delay-[450ms]" : "opacity-0 translate-y-6"
                       }`}
                   >
                     {slide.subtitle}
@@ -98,7 +98,7 @@ const HeroSlider = () => {
 
                   {/* Order 5: Call to action buttons */}
                   <div
-                    className={`flex flex-wrap gap-4 justify-center transition-all duration-700 ease-out ${isRevealed ? "opacity-100 translate-y-0 delay-[1000ms]" : "opacity-0 translate-y-6"
+                    className={`flex flex-wrap gap-4 justify-center transition-[transform,opacity] duration-500 ease-out ${isRevealed ? "opacity-100 translate-y-0 delay-[600ms]" : "opacity-0 translate-y-6"
                       }`}
                   >
                     <Link to="/enquiry" className="btn-gold shadow-[0_4px_20px_rgba(212,175,55,0.3)]">
@@ -106,7 +106,7 @@ const HeroSlider = () => {
                     </Link>
                     <Link
                       to="/gallery"
-                      className="btn-outline-gold !text-cream !border-cream/60 hover:!bg-cream hover:!text-noir backdrop-blur-sm"
+                      className="btn-outline-gold !text-cream !border-cream/60 bg-noir/35 md:bg-transparent md:backdrop-blur-sm hover:!bg-cream hover:!text-noir"
                     >
                       View Gallery
                     </Link>

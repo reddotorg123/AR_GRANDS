@@ -155,7 +155,7 @@
 
   /* Premium button */
   .btn-gold {
-    @apply relative inline-flex items-center justify-center px-8 py-3.5 font-body text-xs tracking-[0.25em] uppercase text-noir overflow-hidden transition-all duration-500;
+    @apply relative inline-flex items-center justify-center px-8 py-3.5 font-body text-xs tracking-[0.25em] uppercase text-noir overflow-hidden transition-[transform,filter,box-shadow] duration-300;
     background: var(--gradient-gold);
     box-shadow: var(--shadow-gold);
   }
@@ -192,7 +192,7 @@
   }
 
   .btn-outline-gold {
-    @apply relative inline-flex items-center justify-center px-8 py-3.5 font-body text-xs tracking-[0.25em] uppercase border border-accent text-accent transition-all duration-500 hover:bg-accent hover:text-accent-foreground;
+    @apply relative inline-flex items-center justify-center px-8 py-3.5 font-body text-xs tracking-[0.25em] uppercase border border-accent text-accent transition-[background-color,color,border-color,transform] duration-300 hover:bg-accent hover:text-accent-foreground;
   }
 
   /* Animated underline link */
@@ -211,7 +211,7 @@
   }
 
   .luxury-card {
-    @apply relative bg-card overflow-hidden transition-all duration-500;
+    @apply relative bg-card overflow-hidden transition-[transform,box-shadow] duration-300;
     box-shadow: var(--shadow-soft);
   }
 
@@ -260,11 +260,11 @@
 
 @keyframes kenBurns {
   0% {
-    transform: scale(1) translate(0, 0);
+    transform: scale(1) translate3d(0, 0, 0);
   }
 
   100% {
-    transform: scale(1.12) translate(-1%, -1%);
+    transform: scale(1.12) translate3d(-1%, -1%, 0);
   }
 }
 
@@ -343,8 +343,24 @@
   animation: slideIn 0.6s ease-out forwards;
 }
 
-.animate-ken-burns {
+.hero-swiper .swiper-slide-active .animate-ken-burns {
   animation: kenBurns 8s ease-out forwards;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-ken-burns,
+  .animate-float,
+  .animate-fade-in,
+  .animate-fade-up,
+  .animate-slide-in {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
 }
 
 .animate-float {

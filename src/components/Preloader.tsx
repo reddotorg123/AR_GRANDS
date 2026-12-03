@@ -43,18 +43,24 @@ export default function Preloader() {
     const canvas = canvasRef.current;
     const video = videoRef.current;
     let gl: WebGLRenderingContext | null = null;
+    let glProgram: WebGLProgram | null = null;
+    let glBuffer: WebGLBuffer | null = null;
     let glTexture: WebGLTexture | null = null;
     let useWebGL = false;
 
     if (canvas) {
-      canvas.width = 540;
-      canvas.height = 960;
+      const isCompact = window.innerWidth < 768;
+      canvas.width = isCompact ? 270 : 405;
+      canvas.height = isCompact ? 480 : 720;
 
       try {
         gl = canvas.getContext("webgl", {
           premultipliedAlpha: true,
           alpha: true,
-          antialias: true,
+          antialias: false,
+          depth: false,
+          stencil: false,
+          preserveDrawingBuffer: false,
         });
 
         if (gl) {
@@ -103,12 +109,14 @@ export default function Preloader() {
           if (vs && fs) {
             const prog = gl.createProgram();
             if (prog) {
+              glProgram = prog;
               gl.attachShader(prog, vs);
               gl.attachShader(prog, fs);
               gl.linkProgram(prog);
               gl.useProgram(prog);
 
               const buf = gl.createBuffer();
+              glBuffer = buf;
               gl.bindBuffer(gl.ARRAY_BUFFER, buf);
               gl.bufferData(
                 gl.ARRAY_BUFFER,
@@ -128,6 +136,7 @@ export default function Preloader() {
               gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 
               gl.viewport(0, 0, canvas.width, canvas.height);
+              gl.clearColor(0, 0, 0, 0);
               useWebGL = true;
             }
           }
@@ -137,18 +146,20 @@ export default function Preloader() {
       }
     }
 
+    let lastVideoTime = -1;
     const renderTransparentFrame = () => {
       if (!video || video.readyState < 2) return;
+      if (video.currentTime === lastVideoTime) return;
+      lastVideoTime = video.currentTime;
 
       if (useWebGL && gl && glTexture) {
         gl.bindTexture(gl.TEXTURE_2D, glTexture);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
-        gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       } else if (canvas) {
         // Fallback 2D Canvas Luma-Key
-        const ctx = canvas.getContext("2d");
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
         if (ctx) {
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
           const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -169,8 +180,8 @@ export default function Preloader() {
     };
 
     // --- COMPREHENSIVE ASSET PRELOAD ENGINE ---
-    // Preloads critical above-the-fold assets, plus ALL video animations and audios
-    // into browser memory/cache before loading completion to guarantee zero-latency playback.
+    // Preloads critical above-the-fold assets and primary welcome avatar into browser cache
+    // without blocking on below-the-fold sections on slower mobile networks.
     const criticalSiteImages = [
       hero5,
       aboutExterior,
@@ -179,12 +190,10 @@ export default function Preloader() {
 
     const priorityVideos = [
       "/avatar-welcome.mp4",
-      "/avatar-about.mp4",
     ];
 
     const priorityAudios = [
       "/audio/home.mp3",
-      "/audio/home-about.mp3",
     ];
 
     let loadedCount = 0;
@@ -275,18 +284,19 @@ export default function Preloader() {
       window.addEventListener("load", checkItemLoaded, { once: true });
     }
 
-    // Fast fallback safety timeout (prevents lock on slow networks)
+    // Fast fallback safety timeout (prevents lock on slow 3G/4G mobile networks)
     const maxSafetyTimeout = setTimeout(() => {
       allReadyRef.current = true;
       targetProgressRef.current = 100;
-    }, 4000);
+    }, 2500);
 
     // --- PROGRESS INTERPOLATOR & VIDEO ANIMATION LOOP ---
     let currentDisplayProgress = 0;
+    let lastReportedProgress = -1;
     let animFrameId: number;
     let videoVisibleStartTime: number | null = null;
     let hasRenderedFirstFrame = false;
-    const minNaturalDuration = 1800; // Standardized luxury pacing (~1.8s) for smooth visual brand entrance
+    const minNaturalDuration = 1200; // Snappy luxury pacing (~1.2s)
 
     const renderLoop = (time: number) => {
       // Check if video is ready to render
@@ -300,7 +310,10 @@ export default function Preloader() {
 
       // If video has not appeared yet, keep progress strictly at 0%
       if (!hasRenderedFirstFrame || videoVisibleStartTime === null) {
-        setProgress(0);
+        if (lastReportedProgress !== 0) {
+          lastReportedProgress = 0;
+          setProgress(0);
+        }
         animFrameId = requestAnimationFrame(renderLoop);
         return;
       }
@@ -315,16 +328,22 @@ export default function Preloader() {
         : Math.min(targetProgressRef.current, timePacing);
 
       if (currentDisplayProgress < target) {
-        currentDisplayProgress += Math.max(0.4, (target - currentDisplayProgress) * 0.14);
+        currentDisplayProgress += Math.max(0.6, (target - currentDisplayProgress) * 0.16);
         if (currentDisplayProgress > target) currentDisplayProgress = target;
 
         const displayPct = Math.min(100, Math.floor(currentDisplayProgress));
-        setProgress(displayPct);
+        if (displayPct !== lastReportedProgress) {
+          lastReportedProgress = displayPct;
+          setProgress(displayPct);
+        }
       }
 
       // COMPLETION: All assets verified loaded AND progress at 100%
       if (allReadyRef.current && currentDisplayProgress >= 100) {
-        setProgress(100);
+        if (lastReportedProgress !== 100) {
+          lastReportedProgress = 100;
+          setProgress(100);
+        }
 
         if (videoRef.current && !videoRef.current.paused) {
           try {
@@ -342,8 +361,8 @@ export default function Preloader() {
             setIsHidden(true);
             window.scrollTo({ top: 0, left: 0, behavior: "instant" });
             window.dispatchEvent(new Event("preloaderFinished"));
-          }, 650);
-        }, 400);
+          }, 500);
+        }, 250);
       } else {
         animFrameId = requestAnimationFrame(renderLoop);
       }
@@ -354,6 +373,9 @@ export default function Preloader() {
     return () => {
       clearTimeout(maxSafetyTimeout);
       if (animFrameId) cancelAnimationFrame(animFrameId);
+      if (gl && glProgram) gl.deleteProgram(glProgram);
+      if (gl && glBuffer) gl.deleteBuffer(glBuffer);
+      if (gl && glTexture) gl.deleteTexture(glTexture);
     };
   }, []);
 
@@ -386,9 +408,12 @@ export default function Preloader() {
         aria-hidden="true"
       />
 
-      {/* Luxury Ambient Lighting Glow */}
+      {/* Luxury Ambient Lighting Glow (Pure CSS radial gradient — zero blur filter GPU cost) */}
       <div
-        className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[38vw] h-[38vw] max-w-[460px] max-h-[460px] rounded-full bg-[rgba(163,124,42,0.25)] blur-[45px] pointer-events-none animate-pulse"
+        className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[55vw] h-[55vw] max-w-[520px] max-h-[520px] rounded-full pointer-events-none"
+        style={{
+          background: "radial-gradient(circle, rgba(163, 124, 42, 0.24) 0%, rgba(163, 124, 42, 0.08) 45%, rgba(163, 124, 42, 0) 72%)",
+        }}
         aria-hidden="true"
       />
 
@@ -401,12 +426,9 @@ export default function Preloader() {
         >
           <canvas
             ref={canvasRef}
-            width={540}
-            height={960}
-            className="w-full h-full object-contain block select-none"
-            style={{
-              filter: "drop-shadow(0 8px 24px rgba(163, 124, 42, 0.14))",
-            }}
+            width={405}
+            height={720}
+            className="w-full h-full object-contain block select-none md:drop-shadow-[0_8px_24px_rgba(163,124,42,0.14)]"
           >
             Your browser does not support HTML5 Canvas.
           </canvas>

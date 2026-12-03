@@ -166,18 +166,25 @@ export default function InteractiveAvatar() {
             video.muted = true;
             video.defaultMuted = true;
 
-            // AV Master Sync: Audio is the master clock. If video drifts, gently adjust video to match audio speech.
+            // AV Master Sync: Audio is the master clock. Gently nudge playbackRate to avoid hardware decoder seek freezes on old mobiles.
+            video.playbackRate = 1;
             video.ontimeupdate = () => {
                 const currentAudio = audioRef.current;
                 if (currentAudio && !currentAudio.paused && !video.paused) {
                     const diff = video.currentTime - currentAudio.currentTime;
-                    // Resync video to audio if out of sync by > 300ms, preserving uninterrupted crystal-clear audio
-                    if (Math.abs(diff) > 0.3) {
+                    if (Math.abs(diff) > 1.2) {
                         try {
                             video.currentTime = currentAudio.currentTime;
+                            video.playbackRate = 1;
                         } catch {
                             /* ignore sync seek error */
                         }
+                    } else if (diff > 0.15) {
+                        video.playbackRate = 0.94;
+                    } else if (diff < -0.15) {
+                        video.playbackRate = 1.06;
+                    } else if (video.playbackRate !== 1) {
+                        video.playbackRate = 1;
                     }
                 }
             };
@@ -248,17 +255,24 @@ export default function InteractiveAvatar() {
         };
     }, []);
 
-    // HARDWARE ACCELERATED WEBGL CHROMA-KEY SHADER (With Context Loss and Restoration Protection)
+    // HARDWARE ACCELERATED WEBGL CHROMA-KEY SHADER (Demand-driven frame loop + mobile tile-GPU optimized)
     useEffect(() => {
         const canvas = canvasRef.current;
         const video = videoRef.current;
         if (!canvas || !video) return;
 
+        // Use compact backing resolution on mobile to cut fill-rate & texture upload bandwidth by ~4x
+        const isCompact = typeof window !== "undefined" && window.innerWidth < 768;
+        canvas.width = isCompact ? 240 : 360;
+        canvas.height = isCompact ? 320 : 480;
+
         let gl: WebGLRenderingContext | null = null;
         let program: WebGLProgram | null = null;
         let quadBuffer: WebGLBuffer | null = null;
         let tex: WebGLTexture | null = null;
-        let animationFrameId: number;
+        let animationFrameId = 0;
+        let videoFrameCallbackId = 0;
+        let isLoopActive = false;
         let isCancelled = false;
 
         const vsSource = `
@@ -307,8 +321,16 @@ export default function InteractiveAvatar() {
         `;
 
         const initGL = () => {
-            gl = (canvas.getContext("webgl", { preserveDrawingBuffer: true, premultipliedAlpha: true, alpha: true }) ||
-                  canvas.getContext("experimental-webgl", { preserveDrawingBuffer: true, premultipliedAlpha: true, alpha: true })) as WebGLRenderingContext | null;
+            const ctxOpts: WebGLContextAttributes = {
+                preserveDrawingBuffer: false,
+                premultipliedAlpha: true,
+                alpha: true,
+                antialias: false,
+                depth: false,
+                stencil: false,
+            };
+            gl = (canvas.getContext("webgl", ctxOpts) ||
+                  canvas.getContext("experimental-webgl", ctxOpts)) as WebGLRenderingContext | null;
 
             if (!gl) return false;
 
@@ -330,6 +352,7 @@ export default function InteractiveAvatar() {
             gl.attachShader(program, vs);
             gl.attachShader(program, fs);
             gl.linkProgram(program);
+            gl.useProgram(program);
 
             quadBuffer = gl.createBuffer();
             gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
@@ -345,6 +368,13 @@ export default function InteractiveAvatar() {
                  1,  1, uMax, 0
             ]), gl.STATIC_DRAW);
 
+            const posLoc = gl.getAttribLocation(program, "a_pos");
+            const uvLoc = gl.getAttribLocation(program, "a_uv");
+            gl.enableVertexAttribArray(posLoc);
+            gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 16, 0);
+            gl.enableVertexAttribArray(uvLoc);
+            gl.vertexAttribPointer(uvLoc, 2, gl.FLOAT, false, 16, 8);
+
             tex = gl.createTexture();
             gl.activeTexture(gl.TEXTURE0);
             gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -353,70 +383,106 @@ export default function InteractiveAvatar() {
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 
+            const uVideoLoc = gl.getUniformLocation(program, "u_video");
+            gl.uniform1i(uVideoLoc, 0);
+            gl.viewport(0, 0, canvas.width, canvas.height);
+            gl.clearColor(0, 0, 0, 0);
+
             return true;
         };
 
         initGL();
 
+        const drawFrame = () => {
+            if (!gl || !program || !tex || video.readyState < 2) return;
+            try {
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+                gl.clear(gl.COLOR_BUFFER_BIT);
+                gl.drawArrays(gl.TRIANGLES, 0, 6);
+            } catch {
+                /* ignore frame render error */
+            }
+        };
+
+        const videoWithRVFC = video as HTMLVideoElement & {
+            requestVideoFrameCallback?: (cb: () => void) => number;
+            cancelVideoFrameCallback?: (id: number) => void;
+        };
+
+        const stopLoop = () => {
+            isLoopActive = false;
+            if (animationFrameId) {
+                cancelAnimationFrame(animationFrameId);
+                animationFrameId = 0;
+            }
+            if (videoFrameCallbackId && videoWithRVFC.cancelVideoFrameCallback) {
+                videoWithRVFC.cancelVideoFrameCallback(videoFrameCallbackId);
+                videoFrameCallbackId = 0;
+            }
+        };
+
+        let lastFrameTime = -1;
+        const scheduleNext = () => {
+            if (isCancelled || !isLoopActive || video.paused || video.ended) {
+                isLoopActive = false;
+                return;
+            }
+            if (videoWithRVFC.requestVideoFrameCallback) {
+                videoFrameCallbackId = videoWithRVFC.requestVideoFrameCallback(() => {
+                    if (isCancelled || !isLoopActive) return;
+                    drawFrame();
+                    scheduleNext();
+                });
+            } else {
+                animationFrameId = requestAnimationFrame(() => {
+                    if (isCancelled || !isLoopActive) return;
+                    const curTime = video.currentTime;
+                    if (curTime !== lastFrameTime) {
+                        lastFrameTime = curTime;
+                        drawFrame();
+                    }
+                    scheduleNext();
+                });
+            }
+        };
+
+        const startLoop = () => {
+            if (isCancelled || isLoopActive || video.paused || video.ended) return;
+            isLoopActive = true;
+            drawFrame();
+            scheduleNext();
+        };
+
         const handleContextLost = (e: Event) => {
             e.preventDefault();
-            if (animationFrameId) cancelAnimationFrame(animationFrameId);
+            stopLoop();
         };
 
         const handleContextRestored = () => {
             initGL();
-            render();
+            if (!video.paused && !video.ended) {
+                startLoop();
+            }
         };
 
+        video.addEventListener("play", startLoop);
+        video.addEventListener("playing", startLoop);
+        video.addEventListener("pause", stopLoop);
+        video.addEventListener("ended", stopLoop);
         canvas.addEventListener("webglcontextlost", handleContextLost, false);
         canvas.addEventListener("webglcontextrestored", handleContextRestored, false);
 
-        let lastFrameTime = -1;
-        const render = () => {
-            if (isCancelled) return;
-            if (gl && program && quadBuffer && tex && video.readyState >= 2) {
-                const curTime = video.currentTime;
-                const isNewFrame = curTime !== lastFrameTime;
-
-                if (!video.paused && isNewFrame) {
-                    try {
-                        gl.useProgram(program);
-                        gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
-                        const posLoc = gl.getAttribLocation(program, "a_pos");
-                        const uvLoc = gl.getAttribLocation(program, "a_uv");
-                        gl.enableVertexAttribArray(posLoc);
-                        gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 16, 0);
-                        gl.enableVertexAttribArray(uvLoc);
-                        gl.vertexAttribPointer(uvLoc, 2, gl.FLOAT, false, 16, 8);
-
-                        gl.activeTexture(gl.TEXTURE0);
-                        gl.bindTexture(gl.TEXTURE_2D, tex);
-
-                        // Only re-upload video pixel texture to GPU memory when timestamp changes
-                        if (isNewFrame) {
-                            lastFrameTime = curTime;
-                            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
-                            const uVideoLoc = gl.getUniformLocation(program, "u_video");
-                            gl.uniform1i(uVideoLoc, 0);
-
-                            gl.viewport(0, 0, canvas.width, canvas.height);
-                            gl.clearColor(0, 0, 0, 0);
-                            gl.clear(gl.COLOR_BUFFER_BIT);
-                            gl.drawArrays(gl.TRIANGLES, 0, 6);
-                        }
-                    } catch {
-                        /* ignore frame render error */
-                    }
-                }
-            }
-            animationFrameId = requestAnimationFrame(render);
-        };
-
-        animationFrameId = requestAnimationFrame(render);
+        if (!video.paused && !video.ended) {
+            startLoop();
+        }
 
         return () => {
             isCancelled = true;
-            if (animationFrameId) cancelAnimationFrame(animationFrameId);
+            stopLoop();
+            video.removeEventListener("play", startLoop);
+            video.removeEventListener("playing", startLoop);
+            video.removeEventListener("pause", stopLoop);
+            video.removeEventListener("ended", stopLoop);
             canvas.removeEventListener("webglcontextlost", handleContextLost);
             canvas.removeEventListener("webglcontextrestored", handleContextRestored);
             if (gl && program) gl.deleteProgram(program);
@@ -464,18 +530,6 @@ export default function InteractiveAvatar() {
 
         const config = routeAvatarConfigs[location.pathname] || routeAvatarConfigs["/"];
         activeConfigRef.current = config;
-
-        // Immediate direct synchronous user activation unlock for audio & video on click/tap
-        if (audioRef.current && !isMutedRef.current) {
-            const audio = audioRef.current;
-            audio.muted = false;
-            audio.play().catch(() => {});
-        }
-        if (videoRef.current) {
-            const video = videoRef.current;
-            video.muted = true;
-            video.play().catch(() => {});
-        }
 
         setStage("speaking");
         setIsBubbleOpen(true);
@@ -797,7 +851,7 @@ export default function InteractiveAvatar() {
             {stage === "hidden" && !isFormActive && (hasTriggeredHomePoster || location.pathname !== "/") && (
                 <button
                     onClick={handleAvatarClick}
-                    className={`fixed bottom-3 z-30 flex items-center gap-2 px-3.5 py-2 rounded-full bg-card/95 backdrop-blur-md border border-[hsl(var(--gold)/0.5)] shadow-[var(--shadow-elegant)] text-foreground text-xs font-semibold hover:border-[hsl(var(--gold))] hover:scale-105 active:scale-95 transition-all cursor-pointer group ${
+                    className={`fixed bottom-3 z-30 flex items-center gap-2 px-3.5 py-2 rounded-full bg-card/95 md:backdrop-blur-md border border-[hsl(var(--gold)/0.5)] shadow-[var(--shadow-elegant)] text-foreground text-xs font-semibold hover:border-[hsl(var(--gold))] hover:scale-105 active:scale-95 transition-[transform,border-color] duration-200 cursor-pointer group ${
                         isAvatarOnRight ? "right-3 sm:right-6" : "left-3 sm:left-6"
                     }`}
                     title="Click to speak with Virtual Concierge"
@@ -821,27 +875,27 @@ export default function InteractiveAvatar() {
                 style={{
                     transform: `translate3d(${translateX}, ${translateY}, 0) scale(${isVisible ? 1 : 0.94})`,
                     transformOrigin: isAvatarOnRight ? "bottom right" : "bottom left",
-                    transition: "transform 750ms cubic-bezier(0.16, 1, 0.3, 1), opacity 500ms cubic-bezier(0.16, 1, 0.3, 1)",
-                    willChange: "transform, opacity"
+                    transition: "transform 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease-out",
+                    willChange: isVisible ? "transform, opacity" : "auto"
                 }}
             >
                 {/* Speech Bubble */}
                 {isVisible && (
                     <div
-                        className={`relative mb-2 pointer-events-auto transition-all duration-400 ease-out ${
+                        className={`relative mb-2 pointer-events-auto ${
                             isBubbleOpen
                                 ? "opacity-100 scale-100 translate-y-0"
                                 : "opacity-0 scale-90 translate-y-3 pointer-events-none"
                         }`}
                         style={{
                             transformOrigin: "bottom center",
-                            transition: "transform 450ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 350ms ease"
+                            transition: "transform 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out"
                         }}
                     >
                         <div
                             onClick={tourPromptActive ? undefined : handleAvatarClick}
                             title={tourPromptActive ? undefined : "Click to interact"}
-                            className="relative max-w-[170px] sm:max-w-[210px] bg-card/95 backdrop-blur-md px-3 py-2 rounded-xl border border-[hsl(var(--gold)/0.45)] shadow-[var(--shadow-elegant)] flex flex-col gap-2 transition-all cursor-default"
+                            className="relative max-w-[170px] sm:max-w-[210px] bg-card md:bg-card/95 md:backdrop-blur-md px-3 py-2 rounded-xl border border-[hsl(var(--gold)/0.45)] shadow-[var(--shadow-elegant)] flex flex-col gap-2 cursor-default"
                         >
                             <div className="flex items-center justify-between gap-1.5">
                                 <p className="text-[11px] sm:text-xs text-foreground font-semibold leading-snug flex-1 select-text">
@@ -874,13 +928,13 @@ export default function InteractiveAvatar() {
                                 <div className="flex items-center gap-2 pt-1 border-t border-border/30">
                                     <button
                                         onClick={handleStartTour}
-                                        className="flex-1 py-1.5 px-3 rounded-lg bg-[hsl(var(--gold))] text-black font-bold text-[11px] hover:brightness-110 active:scale-95 transition-all text-center shadow-sm cursor-pointer"
+                                        className="flex-1 py-1.5 px-3 rounded-lg bg-[hsl(var(--gold))] text-black font-bold text-[11px] hover:brightness-110 active:scale-95 transition-[transform,filter] duration-150 text-center shadow-sm cursor-pointer"
                                     >
                                         Yes
                                     </button>
                                     <button
                                         onClick={handleDeclineTour}
-                                        className="flex-1 py-1.5 px-3 rounded-lg bg-muted text-muted-foreground font-medium text-[11px] hover:text-foreground hover:bg-muted/80 active:scale-95 transition-all text-center cursor-pointer border border-border/40"
+                                        className="flex-1 py-1.5 px-3 rounded-lg bg-muted text-muted-foreground font-medium text-[11px] hover:text-foreground hover:bg-muted/80 active:scale-95 transition-[transform,background-color,color] duration-150 text-center cursor-pointer border border-border/40"
                                     >
                                         No
                                     </button>
@@ -899,28 +953,25 @@ export default function InteractiveAvatar() {
                 <div
                     onClick={tourPromptActive ? handleStartTour : handleAvatarClick}
                     title={tourPromptActive ? "Click Yes to start tour" : "Click the boy to speak"}
-                    className="relative w-28 sm:w-36 md:w-40 lg:w-44 aspect-[3/4] cursor-pointer pointer-events-auto overflow-visible select-none transition-transform duration-300 hover:scale-[1.02] active:scale-[0.98]"
+                    className="relative w-28 sm:w-36 md:w-40 lg:w-44 aspect-[3/4] cursor-pointer pointer-events-auto overflow-visible select-none transition-transform duration-200 hover:scale-[1.02] active:scale-[0.98]"
                 >
                     {/* Idle state static transparent visual for pristine instant appearance without video lag */}
                     <img
                         src={avatarIdlePoster}
                         alt="A.R. Grands Concierge"
-                        className={`absolute inset-0 w-full h-full object-contain pointer-events-none transition-opacity duration-300 ${
+                        decoding="async"
+                        className={`absolute inset-0 w-full h-full object-contain pointer-events-none transition-opacity duration-200 md:drop-shadow-[0_10px_22px_rgba(0,0,0,0.35)] ${
                             stage === "speaking" ? "opacity-0" : "opacity-100"
                         }`}
-                        style={{
-                            filter: "drop-shadow(0 10px 22px rgba(0, 0, 0, 0.35)) drop-shadow(0 2px 8px rgba(163, 124, 42, 0.25))"
-                        }}
                     />
 
                     {/* 100% Pure Transparent WebGL Canvas (Active during speaking video playback) */}
                     <canvas
                         ref={canvasRef}
-                        width={480}
-                        height={640}
-                        style={{ display: stage === "speaking" ? "block" : "none" }}
-                        className={`w-full h-full object-contain block bg-transparent border-0 outline-none shadow-none pointer-events-auto will-change-transform transition-opacity duration-300 ${
-                            stage === "speaking" ? "opacity-100" : "opacity-0"
+                        width={360}
+                        height={480}
+                        className={`w-full h-full object-contain block bg-transparent border-0 outline-none shadow-none transition-opacity duration-200 ${
+                            stage === "speaking" ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
                         }`}
                     />
                 </div>
